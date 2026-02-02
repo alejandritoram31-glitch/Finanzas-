@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Finanzas Farmacia</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<link rel="stylesheet" href="styles.css">
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://accounts.google.com/gsi/client"></script>
+</head>
+
+<body>
+
+<header>
+  <h1>Dashboard Financiero</h1>
+</header>
+
+<main>
+
+<!-- REGISTRO DIARIO -->
+<div class="card">
+  <h2>Registro diario de ventas</h2>
+  <select id="dia">
+    <option>Lunes</option><option>Martes</option><option>Miércoles</option>
+    <option>Jueves</option><option>Viernes</option>
+    <option>Sábado</option><option>Domingo</option>
+  </select>
+  <input type="number" id="ventaDia" placeholder="Monto del día">
+  <button onclick="guardarVenta()">Guardar día</button>
+  <p id="totalSemana">Total semana: $0</p>
+</div>
+
+<!-- GASTOS -->
+<div class="card">
+  <h2>Gastos semanales</h2>
+  <label>Gastos fijos</label>
+  <input type="number" id="gFijos">
+  <label>Gastos variables</label>
+  <input type="number" id="gVariables">
+</div>
+
+<!-- DISTRIBUCIÓN -->
+<div class="card">
+  <h2>Distribución de utilidad (%)</h2>
+  <input type="number" id="pAhorro" value="30">
+  <input type="number" id="pReinv" value="40">
+  <input type="number" id="pLibre" value="30">
+  <button onclick="analizar()">Analizar semana</button>
+</div>
+
+<!-- META -->
+<div class="card">
+  <h2>Meta financiera</h2>
+  <input type="number" id="meta" placeholder="Meta de ahorro">
+  <p id="estadoMeta"></p>
+</div>
+
+<!-- RESUMEN -->
+<div class="card">
+  <h2>Resumen financiero</h2>
+  <p id="resumen"></p>
+</div>
+
+<!-- GRÁFICA -->
+<div class="card">
+  <h2>Comparación de ahorros</h2>
+  <canvas id="grafica"></canvas>
+</div>
+
+<!-- PREDICCIÓN -->
+<div class="card">
+  <h2>Proyección</h2>
+  <p id="prediccion"></p>
+</div>
+
+<!-- EXPORTAR -->
+<div class="card">
+  <h2>Exportar y respaldo</h2>
+  <button onclick="exportarExcel()">Exportar Excel</button>
+  <button onclick="exportarPDF()">Exportar PDF</button>
+  <button onclick="autorizarDrive()">Conectar Google Drive</button>
+</div>
+
+</main>
+
+<script>
+/* ===== CONFIG DRIVE ===== */
+const CLIENT_ID = "TU_CLIENT_ID.apps.googleusercontent.com";
+const SCOPES = "https://www.googleapis.com/auth/drive.file";
+let accessToken = null;
+
+/* ===== DATOS ===== */
+let semana = JSON.parse(localStorage.getItem("semana")) || [];
+let registros = JSON.parse(localStorage.getItem("registros")) || [];
+
+/* ===== VENTAS ===== */
+function guardarVenta(){
+  const monto = Number(ventaDia.value);
+  if(monto<=0) return;
+  semana.push({dia:dia.value,monto});
+  localStorage.setItem("semana",JSON.stringify(semana));
+  actualizarSemana();
+}
+
+function actualizarSemana(){
+  const total = semana.reduce((a,b)=>a+b.monto,0);
+  totalSemana.innerText = "Total semana: $" + total.toFixed(2);
+}
+
+/* ===== ANALISIS ===== */
+function analizar(){
+  const ingresos = semana.reduce((a,b)=>a+b.monto,0);
+  const gastos = Number(gFijos.value) + Number(gVariables.value);
+  const utilidad = ingresos - gastos;
+
+  if(utilidad<=0){
+    resumen.innerText="No hay utilidad positiva.";
+    return;
+  }
+
+  const ahorro = utilidad*(pAhorro.value/100);
+  const reinv = utilidad*(pReinv.value/100);
+  const libre = utilidad*(pLibre.value/100);
+
+  registros.push({ingresos,gastos,ahorro});
+  localStorage.setItem("registros",JSON.stringify(registros));
+
+  resumen.innerText = `
+Ingresos: $${ingresos}
+Gastos: $${gastos}
+Utilidad: $${utilidad}
+
+Ahorro: $${ahorro}
+Reinversión: $${reinv}
+Disponible: $${libre}
+`;
+
+  evaluarMeta();
+  generarGrafica();
+  generarPrediccion();
+  backupAutomatico();
+}
+
+/* ===== META ===== */
+function evaluarMeta(){
+  const meta = Number(document.getElementById("meta").value);
+  if(!meta) return;
+  const total = registros.reduce((a,b)=>a+b.ahorro,0);
+  estadoMeta.innerText = total>=meta
+    ? "Meta alcanzada"
+    : "Faltan $" + (meta-total).toFixed(2);
+}
+
+/* ===== GRAFICA ===== */
+function generarGrafica(){
+  if(window.chart) window.chart.destroy();
+  window.chart = new Chart(grafica,{
+    type:"bar",
+    data:{
+      labels: registros.map((_,i)=>"Semana "+(i+1)),
+      datasets:[{
+        label:"Ahorro",
+        data: registros.map(r=>r.ahorro)
+      }]
+    }
+  });
+}
+
+/* ===== PREDICCION ===== */
+function generarPrediccion(){
+  if(registros.length<2){
+    prediccion.innerText="Datos insuficientes";
+    return;
+  }
+  const promedio = registros.reduce((a,b)=>a+b.ahorro,0)/registros.length;
+  prediccion.innerText = `
+Proyección 1 mes: $${(promedio*4).toFixed(2)}
+Proyección 3 meses: $${(promedio*12).toFixed(2)}
+`;
+}
+
+/* ===== EXPORTAR ===== */
+function exportarExcel(){
+  const ws = XLSX.utils.json_to_sheet(registros);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,"Datos");
+  XLSX.writeFile(wb,"finanzas.xlsx");
+}
+
+function exportarPDF(){
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF();
+  pdf.text("Reporte financiero",10,10);
+  registros.forEach((r,i)=>{
+    pdf.text(`Semana ${i+1} - Ahorro: $${r.ahorro}`,10,20+i*10);
+  });
+  pdf.save("finanzas.pdf");
+}
+
+/* ===== GOOGLE DRIVE BACKUP ===== */
+function autorizarDrive(){
+  const tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID,
+    scope: SCOPES,
+    callback: t=>{
+      accessToken=t.access_token;
+      alert("Google Drive conectado");
+      backupAutomatico();
+    }
+  });
+  tokenClient.requestAccessToken();
+}
+
+async function backupAutomatico(){
+  if(!accessToken) return;
+
+  const datos = {
+    registros,
+    semana,
+    fecha: new Date().toISOString()
+  };
+
+  const form = new FormData();
+  form.append("metadata", new Blob([JSON.stringify({
+    name:"finanzas_farmacia_backup.json",
+    mimeType:"application/json"
+  })],{type:"application/json"}));
+  form.append("file", new Blob([JSON.stringify(datos)],{type:"application/json"}));
+
+  await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",{
+    method:"POST",
+    headers:{Authorization:"Bearer "+accessToken},
+    body:form
+  });
+}
+
+actualizarSemana();
+</script>
+
+</body>
+</html>
